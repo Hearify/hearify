@@ -116,6 +116,40 @@ def _fetch_transcript_via_supadata(video_id: str) -> list[dict]:
         for item in content
     ]
 
+def _fetch_transcript_via_tapline(video_id: str) -> list[dict]:
+    """Fetch YouTube's own captions from the Tapline API (no proxy required).
+
+    Prefers human-made captions, then auto-generated ones. Asks for English
+    and falls back to the video's spoken language.
+    Returns list of dicts: [{"text": str, "start": float, "duration": float}, ...]
+    Raises on any failure so caller can fall back.
+    """
+    url = f"https://api.tapline.sh/v1/youtube/videos/{video_id}/subtitles"
+    resp = requests_lib.get(
+        url,
+        params={"subtitle_format": "json3", "fallback_languages": "*"},
+        headers={"X-API-Key": config.TAPLINE_API_KEY},
+        timeout=30,
+    )
+    resp.raise_for_status()
+    events = resp.json()["transcript"]["events"]
+
+    # json3 times are in milliseconds; auto captions add events that only hold a line break
+    transcript = []
+    for event in events:
+        text = " ".join("".join(seg.get("utf8", "") for seg in event.get("segs", [])).split())
+        if text:
+            transcript.append(
+                {
+                    "text": text,
+                    "start": event["tStartMs"] / 1000.0,
+                    "duration": event.get("dDurationMs", 0) / 1000.0,
+                }
+            )
+    if not transcript:
+        raise RuntimeError(f"Tapline returned empty transcript for {video_id}")
+    return transcript
+
 PROXY_LIST = config.PROXY_LIST
 
 
@@ -575,7 +609,18 @@ class YoutubeGptHandler(GptHandler):
 
         last_error: Exception | None = None
 
-        # 1. Supadata API — no proxy needed, works from any IP
+        # 1. Tapline API — only when TAPLINE_API_KEY is set, works from any IP
+        if config.TAPLINE_API_KEY:
+            try:
+                transcript = _fetch_transcript_via_tapline(video_id)
+                self.transcript_cache[video_id] = transcript
+                logger.warning("Fetched transcript for %s via Tapline (%d snippets)", video_id, len(transcript))
+                return transcript
+            except Exception as e:
+                last_error = e
+                logger.warning("Tapline fetch failed for %s: %s", video_id, e)
+
+        # 2. Supadata API — no proxy needed, works from any IP
         try:
             transcript = _fetch_transcript_via_supadata(video_id)
             self.transcript_cache[video_id] = transcript
@@ -585,7 +630,7 @@ class YoutubeGptHandler(GptHandler):
             last_error = e
             logger.warning("Supadata fetch failed for %s: %s", video_id, e)
 
-        # 2. Direct (no proxy) — works in dev / non-blocked environments
+        # 3. Direct (no proxy) — works in dev / non-blocked environments
         try:
             transcript = self._fetch_transcript(video_id)
             self.transcript_cache[video_id] = transcript
@@ -595,7 +640,7 @@ class YoutubeGptHandler(GptHandler):
             last_error = e
             logger.warning("Direct fetch failed for %s: %s", video_id, e)
 
-        # 3. Rotate through Webshare datacenter proxies
+        # 4. Rotate through Webshare datacenter proxies
         proxies = _fetch_webshare_proxies()
         if proxies:
             shuffled = list(proxies)
