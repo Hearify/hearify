@@ -58,6 +58,9 @@ OPENROUTER_FALLBACK_MODELS = [
     "openai/gpt-oss-20b:free",
 ]
 
+# YOUTUBE — Tapline API (optional, tried first when set, no proxy needed)
+TAPLINE_API_KEY = os.getenv("TAPLINE_API_KEY", default=None)
+
 # YOUTUBE — Supadata transcript API (primary, no proxy needed)
 SUPADATA_API_KEY = os.getenv("SUPADATA_API_KEY", default=None)
 
