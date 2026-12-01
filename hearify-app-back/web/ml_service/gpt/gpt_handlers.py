@@ -128,7 +128,7 @@ def _fetch_transcript_via_tapline(video_id: str) -> list[dict]:
     resp = requests_lib.get(
         url,
         params={"subtitle_format": "json3", "fallback_languages": "*"},
-        headers={"X-API-Key": config.TAPLINE_API_KEY},
+        headers={"X-API-Key": config.TAPLINE_API_KEY, "User-Agent": "hearify"},
         timeout=30,
     )
     resp.raise_for_status()
